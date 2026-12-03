@@ -5,7 +5,7 @@ go 1.27.3
 replace github.com/nereidai/nereidlink/sdk/device/go => ./third_party/nereidlink/sdk/device/go
 
 require (
-	github.com/eclipse/paho.mqtt.golang v1.5.1
+	github.com/eclipse/paho.mqtt.golang v1.5.2
 	github.com/edgexfoundry/app-functions-sdk-go/v4 v4.0.2
 	github.com/edgexfoundry/go-mod-core-contracts/v4 v4.0.3
 	github.com/edgexfoundry/go-mod-messaging/v4 v4.0.3
