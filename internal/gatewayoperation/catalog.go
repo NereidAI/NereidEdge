@@ -665,6 +665,14 @@ func Adverts(opts Options) []device.OperationAdvert {
 		})
 	}
 
+	// Config-driven forwards are advertised only when configured and valid;
+	// startup validation (ValidateForwards) rejects bad entries outright.
+	for _, f := range opts.Forwards {
+		if advert, ok := forwardAdvert(f); ok {
+			adverts = append(adverts, advert)
+		}
+	}
+
 	// service.restart is only offered when a managed-service allowlist is
 	// configured; without one there is nothing safe to restart.
 	if len(opts.Services) > 0 {
