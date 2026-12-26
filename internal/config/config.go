@@ -191,6 +191,44 @@ type OperationsConfig struct {
 	// Services maps an allowlisted service name to its systemd unit for
 	// service.restart. Empty suppresses the operation.
 	Services map[string]string
+	// Forwards maps an operation name to its forward definition. The map
+	// key is the operation (e.g. "agent.plan"); each value is a struct of
+	// scalar fields, so EdgeX env overrides work per field, e.g.
+	// NEREIDEDGE_OPERATIONS_FORWARDS_AGENT_PLAN_TARGETURL. See
+	// ForwardConfig and ResolveForwards.
+	Forwards map[string]ForwardConfig
+}
+
+// ForwardConfig declares one config-driven gateway-operation forward. The
+// operation name is the gateway-operation key advertised in hello; the
+// forward itself is generic: NereidEdge does not parse or validate the
+// params payload, the receiving local service owns that contract. Only
+// localhost / edgex-network (single-label service names, private/loopback
+// IPs, *.localhost) targets are accepted, so a forward can never point at
+// an arbitrary public URL (SSRF guard). Use one-way for fire-and-forget
+// delivery: the edge acks once the local target accepts the request and
+// does not wait for downstream execution results.
+type ForwardConfig struct {
+	// TargetURL is the local HTTP(S) endpoint that receives the params.
+	// The operation name comes from the Forwards map key, not from here.
+	TargetURL string
+	// Method is the HTTP method; empty selects POST.
+	Method string
+	// Interaction is "one-way" or "request-response"; empty selects
+	// "request-response".
+	Interaction string
+	// Risk is "read" or "write" (write advertises as normal); empty
+	// selects "normal".
+	Risk string
+	// TimeoutMs bounds one forward; empty selects 15000. Must be within
+	// 100..60000.
+	TimeoutMs int
+	// Token is a local auth bearer token. Prefer TokenFile: keep the
+	// secret out of the configuration file. Never logged.
+	Token string
+	// TokenFile is a file holding the bearer token (trailing whitespace
+	// trimmed). Takes precedence over Token when both are set.
+	TokenFile string
 }
 
 // ProfileWatchConfig controls the EdgeX message-bus watcher for device profile

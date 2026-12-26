@@ -303,11 +303,28 @@ func (app *myApp) createAndRunAppService(
 	}
 	// Whole-gateway operation sources (ADR-0035).
 	opCfg := app.svcConfig.NereidEdge.Operations
+	resolved, err := opCfg.ResolveForwards()
+	if err != nil {
+		lc.Errorf("invalid operations.forwards: %s", err.Error())
+		return -1
+	}
+	forwards := make([]gatewayoperation.Forward, 0, len(resolved))
+	for _, r := range resolved {
+		forwards = append(forwards, gatewayoperation.Forward{
+			Operation: r.Operation, TargetURL: r.TargetURL, Method: r.Method,
+			Interaction: r.Interaction, Risk: r.Risk, TimeoutMs: r.TimeoutMs, Token: r.Token,
+		})
+	}
+	if err := gatewayoperation.ValidateForwards(forwards); err != nil {
+		lc.Errorf("invalid operations.forwards: %s", err.Error())
+		return -1
+	}
 	app.opOpts = gatewayoperation.Options{
 		LogFile:          opCfg.LogFile,
 		IdentityCertFile: opCfg.IdentityCertFile,
 		Services:         opCfg.Services,
 		Restart:          restartAgent,
+		Forwards:         forwards,
 	}
 	if app.svcConfig.NereidEdge.Inference.Enabled {
 		// The closure is lazy: the bridge/applier are constructed later but

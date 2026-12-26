@@ -218,3 +218,24 @@ NereidEdge:
     IdentityCertFile: ""
     # Allowlisted service name -> systemd unit for service.restart.
     Services: {}
+    # Config-driven forwards, keyed by operation name (see
+    # docs/gateway-operation-forwards.md). Each field is env-overridable as
+    # NEREIDEDGE_OPERATIONS_FORWARDS_<OPERATION>_<FIELD>, e.g.
+    # NEREIDEDGE_OPERATIONS_FORWARDS_AGENT_PLAN_TARGETURL. Add a key per
+    # forward; no code change needed.
+    # Forwards:
+    #   agent.plan:
+    #     TargetURL: "http://127.0.0.1:59999/api/v3/agent/plan"
+    #     Method: POST
+    #     Interaction: one-way
+    #     Risk: write
+    #     TimeoutMs: 5000
+    #     # TokenFile: "/run/secrets/forward-token"  # secret, never a literal token
+    #   # Second forward: one key per operation, same shape. Env overrides
+    #   # for this key use NEREIDEDGE_OPERATIONS_FORWARDS_EXAMPLE_OP_*.
+    #   example.op:
+    #     TargetURL: "http://localhost:8080/hook"
+    #     Method: POST
+    #     Interaction: request-response
+    #     Risk: read
+    #     TimeoutMs: 3000

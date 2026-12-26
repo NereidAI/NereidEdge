@@ -53,6 +53,11 @@ services:
       - NEREIDEDGE_CLIENTCERTPEM=${NEREID_CLIENT_CERT_PEM:-}
       - NEREIDEDGE_CLIENTKEYPEM=${NEREID_CLIENT_KEY_PEM:-}
       - NEREIDEDGE_INSECURESKIPVERIFY=${NEREID_INSECURE_SKIP_VERIFY:-false}
+      # Gateway-operation forwards (NereidEdge.Operations.Forwards) are
+      # keyed by operation name; override individual fields with
+      # NEREIDEDGE_OPERATIONS_FORWARDS_<OPERATION>_<FIELD> in
+      # docker-compose.override.yaml (see .env.example). Empty values fall
+      # back to res/configuration.yaml.
     # Bound the host-side stdout log. Without this the json-file driver grows
     # without limit; the in-container rotated file is a separate sink.
     logging:

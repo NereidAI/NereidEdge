@@ -66,6 +66,10 @@ type Options struct {
 	// CameraProfiles enumerates ONVIF media profiles of one managed camera
 	// sub-device (read-only). Nil suppresses the camera.profiles operation.
 	CameraProfiles func(context.Context, map[string]any) (json.RawMessage, error)
+	// Forwards are config-driven forwards to local HTTP targets, keyed by
+	// operation name in config. An empty slice means none configured; see
+	// forward.go.
+	Forwards []Forward
 }
 
 // Config carries the dependencies for the operation Handler.
@@ -139,6 +143,19 @@ func (h *Handler) Handle(inv device.OperationInvoke) {
 	}
 
 	result, err := h.safeExecute(inv, advert)
+	// Config-driven one-way forwards ack on acceptance: a successful
+	// forward (or a failure frame on error) is the whole reply, so the
+	// invoke never waits for downstream execution results.
+	if h.isForward(inv.Operation) && advert.Interaction == device.OperationInteractionOneWay {
+		if err != nil {
+			h.lc.Warnf("gateway operation %s v%s failed: %s", inv.Operation, inv.TypeVersion, err.Error())
+			h.respond(device.OperationResult{ID: inv.ID, OK: false, Error: err.Error()})
+			return
+		}
+		h.lc.Infof("gateway operation %s v%s forwarded (one-way)", inv.Operation, inv.TypeVersion)
+		h.respond(device.OperationResult{ID: inv.ID, OK: true, Result: result})
+		return
+	}
 	if advert.Interaction == device.OperationInteractionOneWay {
 		if err != nil {
 			h.lc.Warnf("gateway operation %s v%s failed: %s", inv.Operation, inv.TypeVersion, err.Error())
@@ -225,8 +242,29 @@ func (h *Handler) execute(inv device.OperationInvoke, advert device.OperationAdv
 		defer cancel()
 		return h.opts.CameraProfiles(profCtx, inv.Params)
 	default:
+		if f, ok := h.forwardFor(inv.Operation); ok {
+			ctx, cancel := context.WithTimeout(context.Background(), opTimeout(advert, inv.TimeoutMs))
+			defer cancel()
+			return runForward(ctx, f, inv.Params)
+		}
 		return nil, fmt.Errorf("operation %q not implemented", inv.Operation)
 	}
+}
+
+// isForward reports whether op is a configured forward.
+func (h *Handler) isForward(op string) bool {
+	_, ok := h.forwardFor(op)
+	return ok
+}
+
+// forwardFor returns the configured forward for op, if any.
+func (h *Handler) forwardFor(op string) (Forward, bool) {
+	for _, f := range h.opts.Forwards {
+		if f.Operation == op {
+			return f, true
+		}
+	}
+	return Forward{}, false
 }
 
 // respond publishes one result frame under a short deadline, downgrading an
