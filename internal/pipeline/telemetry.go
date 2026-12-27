@@ -35,11 +35,23 @@ var inferenceDetectionAliases = map[string]string{
 	"InferLatencyMs": "infer_latency_ms",
 }
 
-// frameMediaKey is the measurement key under which the annotated evidence
-// JPEG is carried as a binary media marker. The name aligns with the
-// ADR-0039 frame.blob_key vocabulary; NL stores it as a blob:// reference
-// scoped to the sub-device identity.
-const frameMediaKey = "frame"
+const (
+	// frameMediaKey is the measurement key under which the annotated evidence
+	// JPEG is carried as a binary media marker. The name aligns with the
+	// ADR-0039 frame.blob_key vocabulary; NL stores it as a blob:// reference
+	// scoped to the sub-device identity.
+	frameMediaKey = "frame"
+
+	// defaultMediaMaxBytes matches NereidLink's default blob.media_max_bytes
+	// (10 MiB decoded) so an Edge marker guard does not reject media the
+	// platform accepts by default.
+	defaultMediaMaxBytes = 10 * 1024 * 1024
+
+	// mediaFilenameTag is an optional EdgeX reading tag carrying a display-only
+	// filename. It is sanitized before it reaches the marker; without it the
+	// filename is derived from the reading id/origin and media type.
+	mediaFilenameTag = "filename"
+)
 
 // mediaMarker is the one structured gateway-telemetry field NL accepts for
 // binary media (NereidLink "Binary Media and S3 Storage"). NL decodes the
@@ -59,12 +71,25 @@ type TelemetryPublisher struct {
 	Resolver        *binding.Resolver
 	Manager         *gateway.Manager
 	ForwardUnmapped bool
-	UplinkFilters   *UplinkFilterManager
+	// MaxMediaBytes caps one binary/base64 media marker (decoded bytes before
+	// base64 encoding). Zero or negative selects defaultMediaMaxBytes (10 MiB).
+	// Larger artifacts must use the Link blob upload path instead of MQTT.
+	MaxMediaBytes int
+	UplinkFilters *UplinkFilterManager
 
 	// publishScalar/publishRaw indirect the two uplink paths so tests can
 	// observe which one a frame took. Production leaves both nil.
 	publishScalar func(context.Context, device.GatewayFrame) error
 	publishRaw    func(context.Context, []byte) error
+}
+
+// mediaMaxBytes resolves the per-marker decoded-byte limit with the Link-
+// compatible 10 MiB default.
+func (p *TelemetryPublisher) mediaMaxBytes() int {
+	if p != nil && p.MaxMediaBytes > 0 {
+		return p.MaxMediaBytes
+	}
+	return defaultMediaMaxBytes
 }
 
 // Publish converts an EdgeX event to NereidLink gateway telemetry frame.
@@ -121,7 +146,7 @@ func (p *TelemetryPublisher) Publish(ctx interfaces.AppFunctionContext, data int
 		}
 	}
 
-	measurements := readingsToFrame(event.Readings, lc)
+	measurements := readingsToFrameWithLimit(event.Readings, lc, p.mediaMaxBytes())
 
 	if len(measurements) == 0 {
 		lc.Warnf("No convertible measurements for device %s, skipping publish", deviceID)
@@ -212,12 +237,23 @@ func normalizeInferenceReadings(event *dtos.Event) {
 	}
 }
 
-// readingsToFrame converts EdgeX readings into a flat NL telemetry frame.
-// The wire protocol accepts only scalars, so Object/ObjectArray readings are
-// JSON-encoded strings. Binary readings become structured binary media
-// markers (offloaded to blob storage by NL), never inline base64 string
-// points.
+// readingsToFrame converts EdgeX readings into a flat NL telemetry frame with
+// the default 10 MiB per-marker decoded-byte limit.
 func readingsToFrame(readings []dtos.BaseReading, lc logger.LoggingClient) device.Frame {
+	return readingsToFrameWithLimit(readings, lc, defaultMediaMaxBytes)
+}
+
+// readingsToFrameWithLimit converts EdgeX readings into a flat NL telemetry
+// frame. The wire protocol accepts only scalars, so Object/ObjectArray
+// readings are JSON-encoded strings. Binary readings become structured binary
+// media markers (offloaded to blob storage by NL), never inline base64 string
+// points. A binary reading larger than maxMediaBytes (decoded) is skipped
+// before base64 encoding so an oversized marker cannot grow memory without
+// bound; larger artifacts belong on POST /v1/me/blob.
+func readingsToFrameWithLimit(readings []dtos.BaseReading, lc logger.LoggingClient, maxMediaBytes int) device.Frame {
+	if maxMediaBytes <= 0 {
+		maxMediaBytes = defaultMediaMaxBytes
+	}
 	measurements := device.NewFrame()
 	for _, reading := range readings {
 		switch reading.ValueType {
@@ -259,6 +295,11 @@ func readingsToFrame(readings []dtos.BaseReading, lc logger.LoggingClient) devic
 		case common.ValueTypeBinary:
 			if len(reading.BinaryValue) == 0 {
 				lc.Warnf("Skipping empty binary reading %s for device event", reading.ResourceName)
+				continue
+			}
+			if len(reading.BinaryValue) > maxMediaBytes {
+				lc.Warnf("Skipping binary media reading %s: %d bytes exceeds %d-byte media marker limit; use POST /v1/me/blob for larger artifacts",
+					reading.ResourceName, len(reading.BinaryValue), maxMediaBytes)
 				continue
 			}
 			contentType := reading.MediaType
@@ -315,10 +356,20 @@ func encodeGatewayTelemetryRaw(deviceID string, ts int64, measurements device.Fr
 }
 
 // mediaFilename builds a display-only, path-free filename for one binary
-// reading. The EdgeX reading UUID is the preferred base (no user input);
-// the origin timestamp is the fallback. The evidence frame key always gets
-// a .jpg extension; other media types map a small allowlist.
+// reading. An explicit reading tag "filename" wins after sanitization; the
+// EdgeX reading UUID is the next preference; the origin timestamp is the
+// fallback. The evidence frame key always gets a .jpg extension; other media
+// types map a small allowlist.
 func mediaFilename(reading dtos.BaseReading) string {
+	if reading.Tags != nil {
+		if raw, ok := reading.Tags[mediaFilenameTag]; ok {
+			if explicit, ok := raw.(string); ok {
+				if cleaned := sanitizeMediaName(explicit); cleaned != "" {
+					return cleaned
+				}
+			}
+		}
+	}
 	base := sanitizeMediaName(reading.Id)
 	if base == "" {
 		base = fmt.Sprintf("frame-%d", reading.Origin/1_000_000)

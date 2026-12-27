@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/edgexfoundry/app-functions-sdk-go/v4/pkg/interfaces"
@@ -120,6 +121,120 @@ func TestReadingsToFrameMarkerDefaultsJPEGContentType(t *testing.T) {
 	}
 	if marker.ContentType != "image/jpeg" {
 		t.Fatalf("content_type=%q, want image/jpeg fallback", marker.ContentType)
+	}
+}
+
+func TestReadingsToFrameExplicitContentTypeAndFilename(t *testing.T) {
+	reading := dtos.NewBinaryReading("p", "d", "thermal", []byte{1, 2, 3}, "image/png")
+	reading.Id = "reading-1"
+	reading.Tags = dtos.Tags{"filename": "thermal scan.png"}
+	frame := readingsToFrame([]dtos.BaseReading{reading}, logger.NewMockClient())
+	marker, ok := frame["thermal"].(mediaMarker)
+	if !ok {
+		t.Fatalf("thermal value = %T, want mediaMarker", frame["thermal"])
+	}
+	if marker.ContentType != "image/png" {
+		t.Fatalf("content_type=%q, want image/png", marker.ContentType)
+	}
+	if marker.Filename != "thermal-scan.png" {
+		t.Fatalf("filename=%q, want sanitized explicit tag filename", marker.Filename)
+	}
+
+	// The frame key default remains image/jpeg and a .jpg filename when the
+	// device service omits mediaType.
+	frameReading := dtos.BaseReading{
+		Id:           "frame-id",
+		ResourceName: frameMediaKey,
+		ValueType:    common.ValueTypeBinary,
+		BinaryReading: dtos.BinaryReading{
+			BinaryValue: []byte("jpeg"),
+		},
+	}
+	frameMarker, ok := readingsToFrame([]dtos.BaseReading{frameReading}, logger.NewMockClient())[frameMediaKey].(mediaMarker)
+	if !ok {
+		t.Fatal("frame reading did not become a media marker")
+	}
+	if frameMarker.ContentType != "image/jpeg" || !strings.HasSuffix(frameMarker.Filename, ".jpg") {
+		t.Fatalf("frame defaults mismatch: %+v", frameMarker)
+	}
+}
+
+func TestReadingsToFrameMediaMarkerSizeLimit(t *testing.T) {
+	if defaultMediaMaxBytes != 10*1024*1024 {
+		t.Fatalf("default media marker limit = %d, want 10 MiB to match Link", defaultMediaMaxBytes)
+	}
+	limit := 8
+	oversized := dtos.NewBinaryReading("p", "d", "snapshot", []byte("123456789"), "image/png")
+	frame := readingsToFrameWithLimit([]dtos.BaseReading{oversized}, logger.NewMockClient(), limit)
+	if _, present := frame["snapshot"]; present {
+		t.Fatalf("oversized binary reading must be skipped: %+v", frame)
+	}
+
+	exact := dtos.NewBinaryReading("p", "d", "snapshot", []byte("12345678"), "image/png")
+	frame = readingsToFrameWithLimit([]dtos.BaseReading{exact}, logger.NewMockClient(), limit)
+	marker, ok := frame["snapshot"].(mediaMarker)
+	if !ok {
+		t.Fatal("binary reading at the exact size limit must be accepted")
+	}
+	decoded, err := base64.StdEncoding.DecodeString(marker.Data)
+	if err != nil || len(decoded) != limit {
+		t.Fatalf("decoded marker len=%d err=%v", len(decoded), err)
+	}
+
+	// A mixed event keeps scalar measurements and skips only the oversized
+	// media marker.
+	scalar, err := dtos.NewSimpleReading("p", "d", "temp", common.ValueTypeFloat64, 21.5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	frame = readingsToFrameWithLimit([]dtos.BaseReading{scalar, oversized}, logger.NewMockClient(), limit)
+	if frame["temp"] != 21.5 {
+		t.Fatalf("scalar reading lost: %+v", frame)
+	}
+	if _, present := frame["snapshot"]; present {
+		t.Fatal("oversized marker present beside scalar reading")
+	}
+}
+
+func TestPublishSkipsOversizedMediaMarker(t *testing.T) {
+	resolver := binding.NewResolver(nil)
+	resolver.SetProvisioned("inference-job-1", "subdev-uuid")
+	var scalarCalls int
+	pub := &TelemetryPublisher{
+		Resolver:      resolver,
+		MaxMediaBytes: 4,
+		publishScalar: func(_ context.Context, frame device.GatewayFrame) error {
+			scalarCalls++
+			if _, present := frame.Measurements[frameMediaKey]; present {
+				t.Fatal("oversized marker leaked into scalar frame")
+			}
+			if frame.Measurements["temp"] != 22.0 {
+				t.Fatalf("scalar measurement missing: %+v", frame.Measurements)
+			}
+			return nil
+		},
+		publishRaw: func(context.Context, []byte) error {
+			t.Fatal("oversized marker must not use the raw media path")
+			return errors.New("unexpected raw path")
+		},
+	}
+	temp, err := dtos.NewSimpleReading("inference-job-1", inferenceDetectionProfile, "temp", common.ValueTypeFloat64, 22.0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	event := &dtos.Event{
+		DeviceName:  "inference-job-1",
+		ProfileName: inferenceDetectionProfile,
+		Readings: []dtos.BaseReading{
+			temp,
+			dtos.NewBinaryReading("inference-job-1", inferenceDetectionProfile, frameMediaKey, []byte("12345"), "image/jpeg"),
+		},
+	}
+	if ok, _ := pub.Publish(testAppContext{}, event); !ok {
+		t.Fatal("scalar reading should still publish when marker is oversized")
+	}
+	if scalarCalls != 1 {
+		t.Fatalf("scalar publish calls=%d, want 1", scalarCalls)
 	}
 }
 

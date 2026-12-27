@@ -15,13 +15,14 @@ import (
 // ResolvedForward is a ForwardConfig with defaults applied and its token
 // read from TokenFile when present. Token is secret material: never log it.
 type ResolvedForward struct {
-	Operation   string
-	TargetURL   string
-	Method      string
-	Interaction string
-	Risk        string
-	TimeoutMs   int
-	Token       string
+	Operation       string
+	TargetURL       string
+	LegacyTargetURL string
+	Method          string
+	Interaction     string
+	Risk            string
+	TimeoutMs       int
+	Token           string
 }
 
 // ResolveForwards resolves every entry in the Forwards map, in sorted
@@ -57,6 +58,19 @@ func resolveOne(name, operation string, f ForwardConfig) (ResolvedForward, error
 	}
 	if err := validateLocalTarget(f.TargetURL); err != nil {
 		return ResolvedForward{}, fmt.Errorf("%s %q: %w", name, operation, err)
+	}
+	legacyTarget := strings.TrimSpace(f.LegacyTargetURL)
+	if legacyTarget != "" {
+		// The legacy {"plan": {...}} wrapper is an explicit compatibility
+		// path owned by agent.plan only; accepting it on other operations
+		// (especially agent.mission) would silently reintroduce the old
+		// nested wrapper into the versioned delivery contract.
+		if operation != "agent.plan" {
+			return ResolvedForward{}, fmt.Errorf("%s %q: legacy_target_url is only supported for operation %q", name, operation, "agent.plan")
+		}
+		if err := validateLocalTarget(legacyTarget); err != nil {
+			return ResolvedForward{}, fmt.Errorf("%s %q legacy target: %w", name, operation, err)
+		}
 	}
 	token := f.Token
 	if f.TokenFile != "" {
@@ -98,13 +112,14 @@ func resolveOne(name, operation string, f ForwardConfig) (ResolvedForward, error
 		return ResolvedForward{}, fmt.Errorf("%s %q: timeout_ms %d outside 100..60000", name, operation, f.TimeoutMs)
 	}
 	return ResolvedForward{
-		Operation:   operation,
-		TargetURL:   f.TargetURL,
-		Method:      method,
-		Interaction: interaction,
-		Risk:        risk,
-		TimeoutMs:   timeout,
-		Token:       token,
+		Operation:       operation,
+		TargetURL:       f.TargetURL,
+		LegacyTargetURL: legacyTarget,
+		Method:          method,
+		Interaction:     interaction,
+		Risk:            risk,
+		TimeoutMs:       timeout,
+		Token:           token,
 	}, nil
 }
 

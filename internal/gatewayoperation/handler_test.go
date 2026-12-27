@@ -45,7 +45,7 @@ func TestHandleUnknownOperation(t *testing.T) {
 	}
 }
 
-func TestHandleDuplicateIgnored(t *testing.T) {
+func TestHandleDuplicateReturnsCachedResult(t *testing.T) {
 	fake := &fakeGateway{}
 	h := New(Config{Gateway: fake})
 
@@ -53,8 +53,13 @@ func TestHandleDuplicateIgnored(t *testing.T) {
 	h.Handle(inv)
 	h.Handle(inv)
 
-	if len(fake.results) != 1 {
-		t.Fatalf("want duplicate suppressed, got %d results", len(fake.results))
+	if len(fake.results) != 2 {
+		t.Fatalf("want cached result replayed for duplicate, got %d results", len(fake.results))
+	}
+	for _, got := range fake.results {
+		if got.OK || got.Error != "unknown operation" || got.ID != "dup" {
+			t.Fatalf("unexpected cached result: %+v", got)
+		}
 	}
 }
 

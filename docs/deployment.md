@@ -133,6 +133,24 @@ Optional: use `docker-compose.override.yaml` to pass env vars to override config
 - Container runs as non-root user (UID 1000)
 - Use minimal base images (Alpine)
 
+## Gateway operation forwards and telemetry media
+
+- `NereidEdge.Operations.Forwards` enables `agent.plan`, `agent.mission`, and
+  optional `agent.ping` towards NereidAgent on port 59751. Compose uses
+  `http://nereid-agent:59751/...` on `edgex_edgex-network`; bare-metal/shared
+  host deployments override targets to `http://127.0.0.1:59751/...`. See
+  [gateway-operation-forwards.md](gateway-operation-forwards.md) for the
+  `nereid.delivery/v1` envelope, legacy `{"plan": ...}` compatibility route,
+  timeout/error mapping, and secret-file token configuration.
+- Production requires the Edge→Agent bearer token via `TokenFile` mounted
+  read-only (never a literal token in tracked files) and the matching
+  `NEREIDAGENT_EDGE_TOKEN` on NereidAgent.
+- `NereidEdge.MediaMaxBytes` (default `10485760`, 10 MiB decoded) caps one
+  binary/base64 gateway telemetry media marker; larger artifacts must use the
+  Link blob upload path instead of MQTT base64. The Agent outbox/artifact
+  spool bridge contract is recorded in
+  [agentic-foundation-edge-handoff.md](agentic-foundation-edge-handoff.md).
+
 ## Operations
 
 - Heartbeat: automatic, interval from negotiation (ack.Limits.HeartbeatS)

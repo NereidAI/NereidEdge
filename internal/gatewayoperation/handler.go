@@ -91,7 +91,15 @@ type Handler struct {
 	catalog map[string]device.OperationAdvert
 
 	mu   sync.Mutex
-	seen map[string]time.Time
+	seen map[string]*invokeEntry
+}
+
+// invokeEntry caches one invoke id while it runs and after it completes so a
+// redelivered frame returns the prior result instead of executing again.
+type invokeEntry struct {
+	done    chan struct{}
+	frame   *device.OperationResult
+	expires time.Time
 }
 
 // New creates a gateway-operation handler.
@@ -108,7 +116,7 @@ func New(cfg Config) *Handler {
 		lc:      cfg.Logger,
 		opts:    cfg.Options,
 		catalog: catalog,
-		seen:    make(map[string]time.Time),
+		seen:    make(map[string]*invokeEntry),
 	}
 }
 
@@ -129,17 +137,45 @@ func (h *Handler) Start(ctx context.Context, qos byte) error {
 
 // Handle runs one operation invocation. Only operations advertised in hello
 // are executed. One-way descriptors run their routine but never produce a
-// result frame. Param values are never logged: a secret:// reference arrives
-// here as plaintext and must not be written to logs.
+// result frame; configured one-way forwards acknowledge after the local HTTP
+// target returns 2xx. Duplicate invoke ids return the cached result without
+// running the routine or issuing another HTTP request.
 func (h *Handler) Handle(inv device.OperationInvoke) {
-	if !h.claim(inv.ID) {
-		h.lc.Debugf("gateway operation %s ignored: duplicate or late id=%s", inv.Operation, inv.ID)
+	if inv.ID == "" {
+		// Without an id there is no correlation key; execute without caching.
+		h.run(inv)
 		return
 	}
+	entry, duplicate := h.claim(inv.ID)
+	if duplicate {
+		// Wait for the original execution to finish so a concurrent
+		// redelivery still gets the cached result instead of a second call.
+		<-entry.done
+		frame := entry.frame
+		if frame == nil {
+			h.lc.Debugf("gateway operation %s ignored: duplicate one-way id=%s", inv.Operation, inv.ID)
+			return
+		}
+		h.lc.Debugf("gateway operation %s replayed cached result id=%s", inv.Operation, inv.ID)
+		h.respond(*frame)
+		return
+	}
+	frame := h.run(inv)
+	h.mu.Lock()
+	entry.frame = frame
+	close(entry.done)
+	h.mu.Unlock()
+	if frame != nil {
+		h.respond(*frame)
+	}
+}
+
+// run executes one new invocation and returns the result frame to publish,
+// or nil for a one-way native operation that never responds.
+func (h *Handler) run(inv device.OperationInvoke) *device.OperationResult {
 	advert, ok := h.catalog[inv.Operation]
 	if !ok {
-		h.respond(device.OperationResult{ID: inv.ID, OK: false, Error: "unknown operation"})
-		return
+		return &device.OperationResult{ID: inv.ID, OK: false, Error: "unknown operation"}
 	}
 
 	result, err := h.safeExecute(inv, advert)
@@ -149,28 +185,25 @@ func (h *Handler) Handle(inv device.OperationInvoke) {
 	if h.isForward(inv.Operation) && advert.Interaction == device.OperationInteractionOneWay {
 		if err != nil {
 			h.lc.Warnf("gateway operation %s v%s failed: %s", inv.Operation, inv.TypeVersion, err.Error())
-			h.respond(device.OperationResult{ID: inv.ID, OK: false, Error: err.Error()})
-			return
+			return &device.OperationResult{ID: inv.ID, OK: false, Error: err.Error()}
 		}
 		h.lc.Infof("gateway operation %s v%s forwarded (one-way)", inv.Operation, inv.TypeVersion)
-		h.respond(device.OperationResult{ID: inv.ID, OK: true, Result: result})
-		return
+		return &device.OperationResult{ID: inv.ID, OK: true, Result: result}
 	}
 	if advert.Interaction == device.OperationInteractionOneWay {
 		if err != nil {
 			h.lc.Warnf("gateway operation %s v%s failed: %s", inv.Operation, inv.TypeVersion, err.Error())
-			return
+			return nil
 		}
 		h.lc.Infof("gateway operation %s v%s executed (one-way)", inv.Operation, inv.TypeVersion)
-		return
+		return nil
 	}
 	if err != nil {
 		h.lc.Warnf("gateway operation %s v%s failed: %s", inv.Operation, inv.TypeVersion, err.Error())
-		h.respond(device.OperationResult{ID: inv.ID, OK: false, Error: err.Error()})
-		return
+		return &device.OperationResult{ID: inv.ID, OK: false, Error: err.Error()}
 	}
 	h.lc.Infof("gateway operation %s v%s succeeded", inv.Operation, inv.TypeVersion)
-	h.respond(device.OperationResult{ID: inv.ID, OK: true, Result: result})
+	return &device.OperationResult{ID: inv.ID, OK: true, Result: result}
 }
 
 // safeExecute runs execute, converting a panic in an operation routine into an
@@ -245,7 +278,7 @@ func (h *Handler) execute(inv device.OperationInvoke, advert device.OperationAdv
 		if f, ok := h.forwardFor(inv.Operation); ok {
 			ctx, cancel := context.WithTimeout(context.Background(), opTimeout(advert, inv.TimeoutMs))
 			defer cancel()
-			return runForward(ctx, f, inv.Params)
+			return runForward(ctx, f, inv.Params, h.lc)
 		}
 		return nil, fmt.Errorf("operation %q not implemented", inv.Operation)
 	}
@@ -273,35 +306,50 @@ func (h *Handler) respond(frame device.OperationResult) {
 	if len(frame.Result) > maxResultBytes {
 		frame = device.OperationResult{ID: frame.ID, OK: false, Error: "result too large"}
 	}
+	if h.gw == nil {
+		h.lc.Warnf("gateway offline: cannot publish operation result id=%s", frame.ID)
+		return
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), publishTimeout)
 	defer cancel()
 	if err := h.gw.RespondOperation(ctx, frame, h.qos); err != nil {
-		h.lc.Errorf("respond gateway operation id=%s failed: %s", frame.ID, err.Error())
+		h.lc.Errorf("gateway offline or operation result publish failed id=%s: %s", frame.ID, err.Error())
 	}
 }
 
-// claim records an invoke id, returning false if it was already seen. It keeps
-// the map bounded by dropping entries older than seenTTL. An empty id cannot
-// be correlated, so it is always executed.
-func (h *Handler) claim(id string) bool {
-	if id == "" {
-		return true
-	}
+// claim records an invoke id and returns its cache entry, plus whether it is
+// a duplicate. Entries expire after seenTTL (and the map stays bounded) so a
+// late replay is re-executed rather than answered with a stale result.
+func (h *Handler) claim(id string) (*invokeEntry, bool) {
+	now := time.Now()
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if _, ok := h.seen[id]; ok {
-		return false
+	if entry, ok := h.seen[id]; ok && now.Before(entry.expires) {
+		return entry, true
 	}
-	h.seen[id] = time.Now()
+	entry := &invokeEntry{done: make(chan struct{}), expires: now.Add(seenTTL)}
+	h.seen[id] = entry
 	if len(h.seen) > 4096 {
-		cutoff := time.Now().Add(-seenTTL)
-		for k, t := range h.seen {
-			if t.Before(cutoff) {
+		for k, e := range h.seen {
+			if !e.expires.After(now) {
 				delete(h.seen, k)
 			}
 		}
+		for len(h.seen) > 4096 {
+			var oldestKey string
+			var oldestExpiry time.Time
+			for k, e := range h.seen {
+				if oldestKey == "" || e.expires.Before(oldestExpiry) {
+					oldestKey, oldestExpiry = k, e.expires
+				}
+			}
+			if oldestKey == "" {
+				break
+			}
+			delete(h.seen, oldestKey)
+		}
 	}
-	return true
+	return entry, false
 }
 
 // opTimeout resolves the operation deadline: the smaller of the descriptor

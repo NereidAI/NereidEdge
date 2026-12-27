@@ -49,9 +49,12 @@ imply current production or hardware acceptance.
   probes, global and per-instance health checks, platform-managed attributes,
   the gateway's reported shadow, and live `log.level` updates.
 - **Gateway operations and link health**: Provides allowlisted administrative,
-  network, diagnostic, and log operations; reports closed link episodes and
-  handles acknowledgements; distinguishes planned goodbye from unplanned
-  outages; and replays subscriptions and state after reconnect.
+  network, diagnostic, and log operations plus config-driven local HTTP
+  forwards (`agent.plan`, `agent.mission`, optional `agent.ping`) with
+  verbatim `nereid.delivery/v1` envelopes and an explicit legacy-plan
+  compatibility route; reports closed link episodes and handles
+  acknowledgements; distinguishes planned goodbye from unplanned outages; and
+  replays subscriptions and state after reconnect.
 - **Bidirectional device profiles**: Lands negotiated ADR-0038 profile
   deliveries with durable revision ledgers and ownership fencing, and publishes
   a minimal descriptor projection of local EdgeX profiles after negotiation,
@@ -362,6 +365,8 @@ make verify      # Complete local source gate
 
 - [Milestones and remaining acceptance work](MILESTONES.md)
 - [Deployment guide](docs/deployment.md)
+- [Gateway operation forwards](docs/gateway-operation-forwards.md)
+- [Agentic foundation Edge handoff](docs/agentic-foundation-edge-handoff.md)
 - [Node-level connector design](NODE_CONNECTOR_DESIGN.md)
 - [Edge inference integration and validation status](docs/edge-inference.md)
 - [Logging and diagnostic capture](docs/logging.md)
