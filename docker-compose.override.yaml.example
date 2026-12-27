@@ -9,6 +9,21 @@ services:
       - NEREIDEDGE_CREDENTIALSECRET=${NEREID_CRED_SECRET}
       - NEREIDEDGE_EDGEID=${NEREID_EDGE_ID}
       - NEREIDEDGE_DEVICEMAP=${NEREID_DEVICE_MAP}
+      - NEREIDEDGE_MEDIAMAXBYTES=${NEREID_MEDIA_MAX_BYTES:-10485760}
+      # Edge -> NereidAgent operation-forward auth. Mount the token file
+      # read-only (create ./secrets on the host, never commit it) and set the
+      # TokenFile for all three agent forwards to the in-container path. The
+      # matching secret on NereidAgent is NEREIDAGENT_EDGE_TOKEN. Production
+      # requires this bearer token; lab loopback may omit it during bring-up.
+      # - NEREIDEDGE_OPERATIONS_FORWARDS_AGENT_PLAN_TOKENFILE=/run/secrets/nereid-agent-forward-token
+      # - NEREIDEDGE_OPERATIONS_FORWARDS_AGENT_MISSION_TOKENFILE=/run/secrets/nereid-agent-forward-token
+      # - NEREIDEDGE_OPERATIONS_FORWARDS_AGENT_PING_TOKENFILE=/run/secrets/nereid-agent-forward-token
+      # The default config targets the Compose service name nereid-agent on
+      # port 59751. For a bare-metal/shared-host lab Agent use loopback:
+      # - NEREIDEDGE_OPERATIONS_FORWARDS_AGENT_PLAN_TARGETURL=http://127.0.0.1:59751/api/v3/agent/delivery
+      # - NEREIDEDGE_OPERATIONS_FORWARDS_AGENT_PLAN_LEGACYTARGETURL=http://127.0.0.1:59751/api/v3/agent/plan
+      # - NEREIDEDGE_OPERATIONS_FORWARDS_AGENT_MISSION_TARGETURL=http://127.0.0.1:59751/api/v3/agent/delivery
+      # - NEREIDEDGE_OPERATIONS_FORWARDS_AGENT_PING_TARGETURL=http://127.0.0.1:59751/api/v3/agent/ping
       # Private-CA / mTLS example for a tls:// broker. Create ./certs on the
       # host with the PEM files; the mount is read-only and the paths match
       # the NEREID_* variables in .env.example. NEREID_CRED_ID stays required
@@ -27,3 +42,5 @@ services:
     volumes:
       # Merge with the base Compose mounts; certs never live in the image.
       - ./certs:/app/certs:ro
+      # Read-only secret mount for the Edge -> NereidAgent bearer token:
+      # - ./secrets/nereid-agent-forward-token:/run/secrets/nereid-agent-forward-token:ro

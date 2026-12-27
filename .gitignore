@@ -15,3 +15,6 @@ dist/
 
 # Local build acceleration fragment; use local.mk.example as the template
 /local.mk
+
+# Local secret mount directory examples (never commit tokens/keys)
+/secrets/

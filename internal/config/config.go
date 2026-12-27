@@ -29,6 +29,12 @@ type NereidEdgeConfig struct {
 	// DeviceMap are forwarded using the raw EdgeX name (NL will classify them
 	// as unregistered). Default false: skip unbound devices.
 	ForwardUnmapped bool
+	// MediaMaxBytes caps one binary/base64 telemetry media marker (decoded
+	// bytes, before base64 encoding). Zero or negative selects 10485760
+	// (10 MiB), matching NereidLink's default blob.media_max_bytes. Larger
+	// artifacts must use the Link blob upload path (POST /v1/me/blob) instead
+	// of MQTT telemetry markers.
+	MediaMaxBytes int
 	// Operations supplies the local sources some whole-gateway operations
 	// (ADR-0035) need. Unset sources degrade that one operation only.
 	Operations OperationsConfig
@@ -212,6 +218,12 @@ type ForwardConfig struct {
 	// TargetURL is the local HTTP(S) endpoint that receives the params.
 	// The operation name comes from the Forwards map key, not from here.
 	TargetURL string
+	// LegacyTargetURL is the optional alternative local target for the
+	// explicit legacy-plan compatibility path. It is only accepted for
+	// operation "agent.plan": when params is the legacy {"plan": {...}}
+	// wrapper, Edge forwards it unchanged to this route and records
+	// legacy_plan_wrapper=true. It is never used for agent.mission.
+	LegacyTargetURL string
 	// Method is the HTTP method; empty selects POST.
 	Method string
 	// Interaction is "one-way" or "request-response"; empty selects

@@ -61,6 +61,11 @@ NereidEdge:
   DeviceMap: ""
   # Skip events from EdgeX devices with no known NL binding (recommended).
   ForwardUnmapped: false
+  # Explicit Edge-side cap for one binary/base64 gateway telemetry media
+  # marker (decoded bytes before base64 encoding). Default 10485760 (10 MiB)
+  # matches NereidLink's default blob.media_max_bytes; larger artifacts must
+  # use the Link blob upload path (POST /v1/me/blob) instead of MQTT markers.
+  MediaMaxBytes: 10485760
   # Log intended connector actions without mutating EdgeX metadata.
   ConnectorObserve: false
   # EdgeX core-command base URL; defaults to http://edgex-core-command:59882.
@@ -221,21 +226,47 @@ NereidEdge:
     # Config-driven forwards, keyed by operation name (see
     # docs/gateway-operation-forwards.md). Each field is env-overridable as
     # NEREIDEDGE_OPERATIONS_FORWARDS_<OPERATION>_<FIELD>, e.g.
-    # NEREIDEDGE_OPERATIONS_FORWARDS_AGENT_PLAN_TARGETURL. Add a key per
-    # forward; no code change needed.
-    # Forwards:
-    #   agent.plan:
-    #     TargetURL: "http://127.0.0.1:59999/api/v3/agent/plan"
-    #     Method: POST
-    #     Interaction: one-way
-    #     Risk: write
-    #     TimeoutMs: 5000
-    #     # TokenFile: "/run/secrets/forward-token"  # secret, never a literal token
-    #   # Second forward: one key per operation, same shape. Env overrides
-    #   # for this key use NEREIDEDGE_OPERATIONS_FORWARDS_EXAMPLE_OP_*.
-    #   example.op:
-    #     TargetURL: "http://localhost:8080/hook"
-    #     Method: POST
-    #     Interaction: request-response
-    #     Risk: read
-    #     TimeoutMs: 3000
+    # NEREIDEDGE_OPERATIONS_FORWARDS_AGENT_PLAN_TARGETURL.
+    #
+    # The reviewed agent profile targets NereidAgent on port 59751. This
+    # default uses the Docker Compose service name (containers on
+    # edgex_edgex-network). Bare-metal/shared-host deployments must override
+    # the TargetURL values to http://127.0.0.1:59751/... (and LegacyTargetURL).
+    # All three forwards are verified by unit tests with local httptest
+    # targets; live Link -> Edge -> Agent acceptance remains a handoff item.
+    #
+    # Production requires the Edge -> Agent bearer token via TokenFile mounted
+    # read-only (for example /run/secrets/nereid-agent-forward-token) and the
+    # matching NEREIDAGENT_EDGE_TOKEN on NereidAgent. Keep Token empty in
+    # committed configuration; never commit a real secret. Lab loopback
+    # deployment may run without auth only during bring-up.
+    Forwards:
+      agent.plan:
+        # nereid.delivery/v1 envelope route; Agent selects agent.plan by the
+        # envelope operation field. Timeout bounds synchronous Plan work.
+        TargetURL: "http://nereid-agent:59751/api/v3/agent/delivery"
+        # Legacy {"plan": {...}} compatibility route; logs
+        # legacy_plan_wrapper=true and is never used for agent.mission.
+        LegacyTargetURL: "http://nereid-agent:59751/api/v3/agent/plan"
+        Method: POST
+        Interaction: request-response
+        Risk: write
+        TimeoutMs: 30000
+        TokenFile: ""
+      agent.mission:
+        # Mission submission must return accepted/persisted quickly (202);
+        # execution results arrive asynchronously via Agent events/outbox.
+        TargetURL: "http://nereid-agent:59751/api/v3/agent/delivery"
+        Method: POST
+        Interaction: request-response
+        Risk: write
+        TimeoutMs: 10000
+        TokenFile: ""
+      agent.ping:
+        # Optional S0 health probe.
+        TargetURL: "http://nereid-agent:59751/api/v3/agent/ping"
+        Method: GET
+        Interaction: request-response
+        Risk: read
+        TimeoutMs: 3000
+        TokenFile: ""

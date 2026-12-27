@@ -311,8 +311,8 @@ func (app *myApp) createAndRunAppService(
 	forwards := make([]gatewayoperation.Forward, 0, len(resolved))
 	for _, r := range resolved {
 		forwards = append(forwards, gatewayoperation.Forward{
-			Operation: r.Operation, TargetURL: r.TargetURL, Method: r.Method,
-			Interaction: r.Interaction, Risk: r.Risk, TimeoutMs: r.TimeoutMs, Token: r.Token,
+			Operation: r.Operation, TargetURL: r.TargetURL, LegacyTargetURL: r.LegacyTargetURL,
+			Method: r.Method, Interaction: r.Interaction, Risk: r.Risk, TimeoutMs: r.TimeoutMs, Token: r.Token,
 		})
 	}
 	if err := gatewayoperation.ValidateForwards(forwards); err != nil {
@@ -665,6 +665,7 @@ func (app *myApp) createAndRunAppService(
 		Resolver:        app.resolver,
 		Manager:         app.manager,
 		ForwardUnmapped: app.svcConfig.NereidEdge.ForwardUnmapped,
+		MaxMediaBytes:   app.svcConfig.NereidEdge.MediaMaxBytes,
 		UplinkFilters:   app.applier.UplinkFilters(),
 	}
 

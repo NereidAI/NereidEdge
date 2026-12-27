@@ -67,6 +67,15 @@ const (
 	// OperationCameraProfiles enumerates a camera's ONVIF media profiles
 	// (main/sub/third streams) for stream-mode binding profile selection.
 	OperationCameraProfiles = "camera.profiles"
+	// OperationAgentPlan is the configurable forward operation delivering an
+	// agent.plan/v1 payload inside a nereid.delivery/v1 envelope.
+	OperationAgentPlan = "agent.plan"
+	// OperationAgentMission is the configurable forward operation delivering
+	// a durable mission/v1 payload inside a nereid.delivery/v1 envelope.
+	OperationAgentMission = "agent.mission"
+	// OperationAgentPing is the optional configurable forward operation
+	// probing the local NereidAgent health route.
+	OperationAgentPing = "agent.ping"
 )
 
 // schemaPreamble is the shared draft 2020-12 header; schemas are inline and

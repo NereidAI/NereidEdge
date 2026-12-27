@@ -37,6 +37,9 @@ services:
       - NEREIDEDGE_BROKERURL=${NEREID_BROKER_URL}
       - NEREIDEDGE_CREDENTIALID=${NEREID_CRED_ID}
       - NEREIDEDGE_CREDENTIALSECRET=${NEREID_CRED_SECRET}
+      # Explicit Edge-side binary/base64 telemetry marker cap (decoded bytes);
+      # default 10 MiB matches NereidLink blob.media_max_bytes.
+      - NEREIDEDGE_MEDIAMAXBYTES=${NEREID_MEDIA_MAX_BYTES:-10485760}
       # Set true to enable per-packet paho MQTT traces (very verbose).
       - NEREIDEDGE_MQTTTRACE=${NEREID_MQTT_TRACE:-false}
       # Optional TLS materials for a tls:// NereidLink broker. Mount the PEM
@@ -54,10 +57,12 @@ services:
       - NEREIDEDGE_CLIENTKEYPEM=${NEREID_CLIENT_KEY_PEM:-}
       - NEREIDEDGE_INSECURESKIPVERIFY=${NEREID_INSECURE_SKIP_VERIFY:-false}
       # Gateway-operation forwards (NereidEdge.Operations.Forwards) are
-      # keyed by operation name; override individual fields with
-      # NEREIDEDGE_OPERATIONS_FORWARDS_<OPERATION>_<FIELD> in
-      # docker-compose.override.yaml (see .env.example). Empty values fall
-      # back to res/configuration.yaml.
+      # keyed by operation name. The default res/configuration.yaml profile
+      # targets NereidAgent on port 59751 via the Compose service name
+      # http://nereid-agent:59751/... (same edgex_edgex-network). Override
+      # individual fields with NEREIDEDGE_OPERATIONS_FORWARDS_<OPERATION>_<FIELD>
+      # in docker-compose.override.yaml (see .env.example), and mount the
+      # production bearer token via TokenFile; never commit a real token.
     # Bound the host-side stdout log. Without this the json-file driver grows
     # without limit; the in-container rotated file is a separate sink.
     logging:
